@@ -48,6 +48,10 @@ A modular shell script to remove bloatware, reinstall removed apps, and revoke p
 ./moto-debloat.sh remove-permissions
 ```
 
+## ⚠️ Important Warnings
+
+- **`com.motorola.installer`** — The Motorola package installer, a privileged system app. The script will attempt to remove it, but the command will **fail** because it cannot be removed without root. This is intentional - removing a critical system package like the installer **may** cause instability or boot issues. The failure is harmless and expected.
+
 ## Adding Support for New Devices
 
 This repo is designed to be modular. To add support for a new device:
