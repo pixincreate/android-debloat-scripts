@@ -134,6 +134,10 @@ MOTOROLA_APPS=(
     "com.motorola.omadm.vzw"
     "com.motorola.appdirectedsmsproxy"
     "com.motorola.android.overlay.payjoy"
+    "com.motorola.android.nativedropboxagent"
+    "com.motorola.account"
+    "com.motorola.enterprise.service"
+    "com.motorola.om"
 )
 
 THIRD_PARTY_APPS=(
@@ -200,6 +204,7 @@ GOOGLE_APPS=(
     "com.android.hotwordenrollment.xgoogle"
     "com.google.android.gms.location.history"
     "com.google.android.keep"
+    "com.google.android.tts"
 )
 
 uninstall_app() {
@@ -376,7 +381,6 @@ echo "                    https://github.com/google-ai-edge/gallery"
 echo ""
 echo "  Droidify        - F-Droid client with modern UI"
 echo "                    https://github.com/droid-ify/client"
-echo ""
 echo ""
 echo "  Vanadium        - Best Browser for Android"
 echo "                    Alternatives: Brave / Cromite / Ironfox"
