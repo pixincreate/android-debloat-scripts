@@ -134,7 +134,7 @@ After cleanup, consider installing these privacy-focused alternatives:
 | Signal | WhatsApp alternative, encrypted messaging | [signal.org](https://signal.org) |
 | Shizuku | ADB power user helper | [github.com/thedjchi/shizuku](https://github.com/thedjchi/shizuku) |
 | RethinkDNS | DNS ad/tracker blocker | [github.com/celzero/rethink-app](https://github.com/celzero/rethink-app) |
-| Obtanium | Get Android app updates straight from the source. | [github.com/imranr98/obtanium](https://github.com/imranr98/obtanium) |
+| Obtainium | Get Android app updates straight from the source. | [github.com/imranr98/obtainium](https://github.com/imranr98/obtainium) |
 | Lawnchair | Customizable Pixel launcher | [github.com/lawnchairlauncher/lawnchair](https://github.com/lawnchairlauncher/lawnchair) |
 | Heliboard | Privacy-focused keyboard | [github.com/helium314/heliboard](https://github.com/helium314/heliboard) |
 | Droidify | F-Droid client | [github.com/droid-ify/client](https://github.com/droid-ify/client) |
