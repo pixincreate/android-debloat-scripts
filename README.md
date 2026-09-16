@@ -4,8 +4,8 @@ A modular shell script to remove bloatware, reinstall removed apps, and revoke p
 
 ## Currently Supported Devices
 
-| Device | Status |
-|--------|--------|
+| Device             | Status    |
+| ------------------ | --------- |
 | Motorola G57 Power | Supported |
 
 ## Requirements
@@ -29,10 +29,10 @@ A modular shell script to remove bloatware, reinstall removed apps, and revoke p
 
 ### Commands
 
-| Command | Description |
-|---------|-------------|
-| `uninstall` | Remove bloatware apps (default) |
-| `install` | Reinstall previously removed apps |
+| Command              | Description                                          |
+| -------------------- | ---------------------------------------------------- |
+| `uninstall`          | Remove bloatware apps (default)                      |
+| `install`            | Reinstall removed apps and re-enable disabled apps   |
 | `remove-permissions` | Revoke privacy-invasive permissions from system apps |
 
 ### Examples
@@ -47,6 +47,33 @@ A modular shell script to remove bloatware, reinstall removed apps, and revoke p
 # Remove permissions from privacy-invasive apps
 ./moto-debloat.sh remove-permissions
 ```
+
+## How Removal Works
+
+The script uninstalls each package for user 0:
+
+```bash
+adb shell pm uninstall --user 0 <package>
+```
+
+Android blocks ADB from uninstalling some system apps for a single user.
+The command fails with:
+
+```text
+Failure [only root can delete system app for a particular user]
+```
+
+When uninstall fails, the script disables the package for user 0 instead:
+
+```bash
+adb shell pm disable-user --user 0 <package>
+```
+
+A disabled package stops running for the user and disappears from the launcher.
+The APK stays on the system partition.
+
+You restore apps with `./moto-debloat.sh install`.
+The command reinstalls uninstalled packages and re-enables disabled ones.
 
 ## ⚠️ Important Warnings
 
@@ -65,6 +92,7 @@ See the `configs/` directory for examples.
 ## What Gets Removed (Motorola G57 Power)
 
 ### Motorola Apps
+
 - Smart Feed
 - BrApps
 - Moto Help
@@ -76,6 +104,7 @@ See the `configs/` directory for examples.
 - And more...
 
 ### Third-Party Apps
+
 - Facebook apps
 - Instagram
 - Amazon apps
@@ -84,6 +113,7 @@ See the `configs/` directory for examples.
 - Glance
 
 ### Google Apps
+
 - Chrome
 - YouTube Music
 - Google Maps (optional)
@@ -109,6 +139,7 @@ The script revokes these permissions from selected system apps:
 - Settings Write
 
 ### Targeted Apps
+
 - Google System Intelligence
 - YouTube
 - Google Play Services
@@ -123,19 +154,20 @@ The script revokes these permissions from selected system apps:
 
 - Some permissions may auto-regrant after system updates or setup wizard runs
 - Reboot recommended after running any command
-- Use `adb shell pm list packages -d` to verify removed packages
+- Use `adb shell pm list packages -d` to list disabled packages
+- Use `adb shell pm list packages -u` to list packages uninstalled for the current user
 
 ## Privacy Apps Recommendation
 
 After cleanup, consider installing these privacy-focused alternatives:
 
-| App | Purpose | Link |
-|-----|---------|------|
-| Signal | WhatsApp alternative, encrypted messaging | [signal.org](https://signal.org) |
-| Shizuku | ADB power user helper | [github.com/thedjchi/shizuku](https://github.com/thedjchi/shizuku) |
-| RethinkDNS | DNS ad/tracker blocker | [github.com/celzero/rethink-app](https://github.com/celzero/rethink-app) |
-| Obtainium | Get Android app updates straight from the source. | [github.com/imranr98/obtainium](https://github.com/imranr98/obtainium) |
-| Lawnchair | Customizable Pixel launcher | [github.com/lawnchairlauncher/lawnchair](https://github.com/lawnchairlauncher/lawnchair) |
-| Heliboard | Privacy-focused keyboard | [github.com/helium314/heliboard](https://github.com/helium314/heliboard) |
-| Droidify | F-Droid client | [github.com/droid-ify/client](https://github.com/droid-ify/client) |
-| Vanadium | Browser | [github.com/GrapheneOS/Vanadium](https://github.com/GrapheneOS/Vanadium) |
+| App        | Purpose                                           | Link                                                                                     |
+| ---------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Signal     | WhatsApp alternative, encrypted messaging         | [signal.org](https://signal.org)                                                         |
+| Shizuku    | ADB power user helper                             | [github.com/thedjchi/shizuku](https://github.com/thedjchi/shizuku)                       |
+| RethinkDNS | DNS ad/tracker blocker                            | [github.com/celzero/rethink-app](https://github.com/celzero/rethink-app)                 |
+| Obtainium  | Get Android app updates straight from the source. | [github.com/imranr98/obtainium](https://github.com/imranr98/obtainium)                   |
+| Lawnchair  | Customizable Pixel launcher                       | [github.com/lawnchairlauncher/lawnchair](https://github.com/lawnchairlauncher/lawnchair) |
+| Heliboard  | Privacy-focused keyboard                          | [github.com/helium314/heliboard](https://github.com/helium314/heliboard)                 |
+| Droidify   | F-Droid client                                    | [github.com/droid-ify/client](https://github.com/droid-ify/client)                       |
+| Vanadium   | Browser                                           | [github.com/GrapheneOS/Vanadium](https://github.com/GrapheneOS/Vanadium)                 |

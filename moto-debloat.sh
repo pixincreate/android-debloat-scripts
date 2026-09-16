@@ -220,12 +220,25 @@ uninstall_app() {
 
     result=$(adb shell pm uninstall --user 0 "$pkg" 2>&1)
 
-    if [[ "$result" == *"No such package"* ]]; then
-        echo "  [NOT FOUND] $pkg"
-    elif [[ "$result" == *"Failure"* ]]; then
-        echo "  [FAILED]   $pkg"
-    else
+    if [[ "$result" == *"Success"* ]]; then
         echo "  [UNINSTALLED] $pkg"
+        return
+    fi
+
+    if [[ "$result" == *"not installed for"* ]]; then
+        echo "  [NOT INSTALLED] $pkg"
+        return
+    fi
+
+    # Android blocks shell from uninstalling some system apps for a single
+    # user. Disabling the package for user 0 stops it and hides it from the
+    # launcher, which is the same end state.
+    result=$(adb shell pm disable-user --user 0 "$pkg" 2>&1)
+
+    if [[ "$result" == *"new state: disabled"* ]]; then
+        echo "  [DISABLED]   $pkg"
+    else
+        echo "  [FAILED]     $pkg"
     fi
 }
 
@@ -235,14 +248,28 @@ install_app() {
 
     result=$(adb shell pm install-existing --user 0 "$pkg" 2>&1)
 
-    if [[ "$result" == *"Package $pkg does not exist"* ]]; then
-        echo "  [NOT INSTALLED] $pkg (was never removed or not available)"
-    elif [[ "$result" == *"already installed"* ]]; then
-        echo "  [SKIPPED]  $pkg (already installed)"
-    elif [[ "$result" == *"Failure"* ]]; then
-        echo "  [FAILED]   $pkg"
+    if [[ "$result" == *"doesn't exist"* ]]; then
+        echo "  [NOT FOUND]  $pkg"
+        return
+    fi
+
+    if [[ "$result" != *"installed for user"* ]]; then
+        echo "  [FAILED]     $pkg"
+        return
+    fi
+
+    # pm install-existing does not change the enabled state, so re-enable
+    # packages that the uninstall fallback disabled.
+    if printf '%s\n' "$DISABLED_PACKAGES" | grep -qx "package:$pkg"; then
+        result=$(adb shell pm enable --user 0 "$pkg" 2>&1)
+
+        if [[ "$result" == *"new state: enabled"* ]]; then
+            echo "  [RE-ENABLED] $pkg"
+        else
+            echo "  [FAILED]     $pkg"
+        fi
     else
-        echo "  [INSTALLED] $pkg"
+        echo "  [INSTALLED]  $pkg"
     fi
 }
 
@@ -312,6 +339,7 @@ case "$MODE" in
     install)
         echo "Starting bloatware reinstallation..."
         echo ""
+        DISABLED_PACKAGES=$(adb shell pm list packages -d --user 0 | tr -d '\r')
         echo "Reinstalling Motorola apps..."
         for app in "${MOTOROLA_APPS[@]}"; do
             install_app "$app"
