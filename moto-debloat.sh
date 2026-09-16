@@ -138,6 +138,12 @@ MOTOROLA_APPS=(
     "com.motorola.account"
     "com.motorola.enterprise.service"
     "com.motorola.om"
+    "com.motorola.migrateassist"
+    "com.motorola.batterycare"
+    "com.motorola.batterycare.overlay"
+    "com.motorola.batterycare.overlay.appside"
+    "com.android.appsearch.aiseal.config"
+    "com.motorola.playautoinstallext"
 )
 
 THIRD_PARTY_APPS=(
@@ -180,6 +186,7 @@ GOOGLE_APPS=(
     "com.google.ar.core"
     "com.google.ambient.streaming"
     "com.google.android.adservices.api"
+    "com.google.android.ondevicepersonalization.services"
     "com.google.android.apps.tachyon"
     "com.google.android.apps.turbo"
     "com.google.android.apps.wellbeing"
