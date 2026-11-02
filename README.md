@@ -171,3 +171,11 @@ After cleanup, consider installing these privacy-focused alternatives:
 | Heliboard  | Privacy-focused keyboard                          | [github.com/helium314/heliboard](https://github.com/helium314/heliboard)                 |
 | Droidify   | F-Droid client                                    | [github.com/droid-ify/client](https://github.com/droid-ify/client)                       |
 | Vanadium   | Browser                                           | [github.com/GrapheneOS/Vanadium](https://github.com/GrapheneOS/Vanadium)                 |
+
+## License
+
+Copyright 2026 pixincreate.
+Licensed under the [Apache License, Version 2.0](LICENSE).
+Individual files and third-party material can specify different terms.
+Material published under CC0 1.0 Universal remains available under CC0.
+This includes unchanged material in later versions.
