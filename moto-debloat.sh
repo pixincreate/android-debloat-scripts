@@ -144,6 +144,8 @@ MOTOROLA_APPS=(
     "com.motorola.batterycare.overlay.appside"
     "com.android.appsearch.aiseal.config"
     "com.motorola.playautoinstallext"
+    "com.motorola.android.provisioning"
+    "com.motorola.revoker.services"
 )
 
 THIRD_PARTY_APPS=(
@@ -171,12 +173,12 @@ THIRD_PARTY_APPS=(
     "com.verizon.loginengine.unbranded"
     "com.vzw.apnlib"
     "com.vzw.apnservice"
-
 )
 
 GOOGLE_APPS=(
     "com.android.chrome"
     "com.google.android.apps.youtube.music"
+    "com.google.android.apps.work.clouddpc"
     "com.google.mainline.telemetry"
     "com.google.mainline.adservices"
     "com.google.android.apps.carrier.carrierwifi"
@@ -212,6 +214,10 @@ GOOGLE_APPS=(
     "com.google.android.gms.location.history"
     "com.google.android.keep"
     "com.google.android.tts"
+    "com.google.android.verifier"
+    "com.google.android.odad"
+    "com.google.android.rkpdapp"
+    "com.google.android.safetycenter.resources"
 )
 
 uninstall_app() {
