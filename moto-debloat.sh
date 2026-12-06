@@ -120,6 +120,7 @@ MOTOROLA_APPS=(
     "com.motorola.wifi.motowifimetrics"
     "com.motorola.enterprise.adapter.service"
     "com.motorola.dimo"
+    "com.motorollers.app"
     "com.motorola.autoinstallext"
     "com.motorola.motcameradesktop"
     "com.motorola.contacts.preloadcontacts"
@@ -146,6 +147,9 @@ MOTOROLA_APPS=(
     "com.motorola.playautoinstallext"
     "com.motorola.android.provisioning"
     "com.motorola.revoker.services"
+    "com.motorola.touchshare"
+    "com.motorola.ccc.devicemanagement"
+    "com.motorola.entitlement"
 )
 
 THIRD_PARTY_APPS=(
@@ -173,11 +177,17 @@ THIRD_PARTY_APPS=(
     "com.verizon.loginengine.unbranded"
     "com.vzw.apnlib"
     "com.vzw.apnservice"
+    "com.solace.fifaheroes"
 )
 
 GOOGLE_APPS=(
     "com.android.chrome"
     "com.google.android.apps.youtube.music"
+    "com.google.android.apps.adm"
+    "com.google.android.apps.nbu.paisa.user"
+    "com.google.android.apps.chromecast.app"
+    "com.google.android.apps.subscriptions.red"
+    "com.fitbit.FitbitMobile"
     "com.google.android.apps.work.clouddpc"
     "com.google.mainline.telemetry"
     "com.google.mainline.adservices"
@@ -216,8 +226,8 @@ GOOGLE_APPS=(
     "com.google.android.tts"
     "com.google.android.verifier"
     "com.google.android.odad"
-    "com.google.android.rkpdapp"
     "com.google.android.safetycenter.resources"
+    "com.google.android.federatedcompute"
 )
 
 uninstall_app() {
