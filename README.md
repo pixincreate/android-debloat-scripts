@@ -1,176 +1,68 @@
 # Android Debloat
 
-A modular shell script to remove bloatware, reinstall removed apps, and revoke privacy-invasive permissions from system apps on Android devices.
+Remove selected apps, restore preinstalled apps, or restrict app permissions with ADB.
+The script is tested on the Moto G57 Power (India retail, Android 17).
+You do not need root.
 
-## Currently Supported Devices
+## Set up ADB
 
-| Device             | Status    |
-| ------------------ | --------- |
-| Motorola G57 Power | Supported |
+1. Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) and put `adb` on your `PATH`.
+2. Enable [Developer options](https://developer.android.com/studio/debug/dev-options#enable) and turn on **USB debugging**.
+3. Connect your phone with USB and accept the debugging prompt.
+4. Run `adb devices` and check that the phone shows the status `device`.
 
-## Requirements
+## Commands
 
-- ADB (Android Debug Bridge) installed
-- USB debugging enabled on device
-- Computer with a terminal
+| Command | Action |
+| --- | --- |
+| `./moto-debloat.sh uninstall` | Remove listed apps for Android user `0`. This is the default. |
+| `./moto-debloat.sh uninstall --all-users` | Remove listed apps for each existing user and profile, including work profiles. |
+| `./moto-debloat.sh install` | Restore listed apps that Android still has and re-enable listed disabled apps for user `0`. |
+| `./moto-debloat.sh remove-permissions` | Attempt to revoke or restrict permissions for selected apps. |
 
-## Setup
+## Remove apps
 
-1. Enable Developer Options on your phone
-2. Enable USB Debugging: Settings → Developer Options → USB Debugging
-3. Connect phone to computer via USB
-4. Accept the USB debugging prompt on your phone
+Review `MOTOROLA_APPS`, `THIRD_PARTY_APPS`, and `GOOGLE_APPS` in [the script](moto-debloat.sh) before you run `uninstall`.
+The lists include apps you might use, such as Google Messages, Gmail, and Chrome.
+Remove any entries that you want to keep.
+Back up important data first: uninstalling an app can delete its data for that user.
+Per-user removal does not erase factory APKs from the system partition or prevent a store from reinstalling an app.
 
-## Usage
+The script verifies each successful removal and continues after failures.
+It lists failed removals by package and user at the end.
+If any of those apps are still installed and enabled, it asks once whether to disable them.
+Enter `y` to try, or press Enter to skip.
+Without an interactive terminal, the script skips this step.
+The command returns `1` if an app remains neither removed nor disabled, or if the script cannot verify the result for a selected user.
 
-```bash
-./moto-debloat.sh <command>
-```
+Android can block both removal and disabling for some system packages.
+The uninstall list does not include the Play Store, Google Play services, or Remote Key Provisioning (`com.google.android.rkpdapp`).
 
-### Commands
+## Restore or check one app
 
-| Command              | Description                                          |
-| -------------------- | ---------------------------------------------------- |
-| `uninstall`          | Remove bloatware apps (default)                      |
-| `install`            | Reinstall removed apps and re-enable disabled apps   |
-| `remove-permissions` | Revoke privacy-invasive permissions from system apps |
-
-### Examples
-
-```bash
-# Remove bloatware
-./moto-debloat.sh uninstall
-
-# Reinstall removed apps
-./moto-debloat.sh install
-
-# Remove permissions from privacy-invasive apps
-./moto-debloat.sh remove-permissions
-```
-
-## How Removal Works
-
-The script uninstalls each package for user 0:
+Replace `com.example.app` with the package name and `0` with the Android user ID if necessary.
 
 ```bash
-adb shell pm uninstall --user 0 <package>
+# Restore an app that Android still has.
+adb shell pm install-existing --user 0 com.example.app
+
+# Re-enable an app that is still installed.
+adb shell pm enable --user 0 com.example.app
+
+# List installed or disabled packages.
+adb shell pm list packages --user 0
+adb shell pm list packages -d --user 0
 ```
 
-Android blocks ADB from uninstalling some system apps for a single user.
-The command fails with:
+If Android no longer has the app, reinstall it from its original source.
+Reinstalling an app does not restore deleted data.
 
-```text
-Failure [only root can delete system app for a particular user]
-```
+## Restrict permissions
 
-When uninstall fails, the script disables the package for user 0 instead:
-
-```bash
-adb shell pm disable-user --user 0 <package>
-```
-
-A disabled package stops running for the user and disappears from the launcher.
-The APK stays on the system partition.
-
-You restore apps with `./moto-debloat.sh install`.
-The command reinstalls uninstalled packages and re-enables disabled ones.
-
-## ⚠️ Important Warnings
-
-- **`com.motorola.installer`** — The Motorola package installer, a privileged system app. The script will attempt to remove it, but the command will **fail** because it cannot be removed without root. This is intentional - removing a critical system package like the installer **may** cause instability or boot issues. The failure is harmless and expected.
-
-## Adding Support for New Devices
-
-This repo is designed to be modular. To add support for a new device:
-
-1. Create a new config file for the device (e.g., `config-samsung-s24.sh`)
-2. Define the app lists in the config
-3. Run with the config: `./android-debloat.sh --config config-samsung-s24.sh uninstall`
-
-See the `configs/` directory for examples.
-
-## What Gets Removed (Motorola G57 Power)
-
-### Motorola Apps
-
-- Smart Feed
-- BrApps
-- Moto Help
-- Moto AI Services
-- Moto Gamemode
-- Moto Spaces
-- Moto Care
-- Moto Camera
-- And more...
-
-### Third-Party Apps
-
-- Facebook apps
-- Instagram
-- Amazon apps
-- Various carrier bloatware
-- Taboola
-- Glance
-
-### Google Apps
-
-- Chrome
-- YouTube Music
-- Google Maps (optional)
-- Various Google utilities
-- Play Store (not removed)
-- Gmail (not removed)
-
-## Permissions Removed
-
-The script revokes these permissions from selected system apps:
-
-- Location (COARSE, FINE, BACKGROUND)
-- Camera
-- Microphone/RECORD_AUDIO
-- SMS (READ, RECEIVE, SEND)
-- Phone/Call Log
-- Contacts
-- Accounts
-- Activity Recognition
-- Usage Stats
-- Clipboard
-- WiFi Control
-- Settings Write
-
-### Targeted Apps
-
-- Google System Intelligence
-- YouTube
-- Google Play Services
-- Google Play Store
-- Gboard
-- Google TTS
-- Google Maps
-- Moto Secure
-- Moto Launcher
-
-## Notes
-
-- Some permissions may auto-regrant after system updates or setup wizard runs
-- Reboot recommended after running any command
-- Use `adb shell pm list packages -d` to list disabled packages
-- Use `adb shell pm list packages -u` to list packages uninstalled for the current user
-
-## Privacy Apps Recommendation
-
-After cleanup, consider installing these privacy-focused alternatives:
-
-| App        | Purpose                                           | Link                                                                                     |
-| ---------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Signal     | WhatsApp alternative, encrypted messaging         | [signal.org](https://signal.org)                                                         |
-| Shizuku    | ADB power user helper                             | [github.com/thedjchi/shizuku](https://github.com/thedjchi/shizuku)                       |
-| RethinkDNS | DNS ad/tracker blocker                            | [github.com/celzero/rethink-app](https://github.com/celzero/rethink-app)                 |
-| Obtainium  | Get Android app updates straight from the source. | [github.com/imranr98/obtainium](https://github.com/imranr98/obtainium)                   |
-| Lawnchair  | Customizable Pixel launcher                       | [github.com/lawnchairlauncher/lawnchair](https://github.com/lawnchairlauncher/lawnchair) |
-| Heliboard  | Privacy-focused keyboard                          | [github.com/helium314/heliboard](https://github.com/helium314/heliboard)                 |
-| Droidify   | F-Droid client                                    | [github.com/droid-ify/client](https://github.com/droid-ify/client)                       |
-| Vanadium   | Browser                                           | [github.com/GrapheneOS/Vanadium](https://github.com/GrapheneOS/Vanadium)                 |
+Before you run `remove-permissions`, review `PERMISSION_TARGET_APPS` and `PERMISSIONS_TO_REMOVE` in [the script](moto-debloat.sh).
+This command targets apps such as Gboard, Google Play services, and the Play Store.
+It attempts to restrict access to location, camera, microphone, contacts, and other data.
+Some app features can stop working, and Android can restore permissions after an update or setup.
 
 ## License
 

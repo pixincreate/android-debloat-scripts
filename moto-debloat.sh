@@ -7,10 +7,11 @@ echo "=========================================="
 echo ""
 
 usage() {
-    echo "Usage: $0 [uninstall|install|remove-permissions]"
+    echo "Usage: $0 [uninstall [--all-users] | install | remove-permissions]"
     echo ""
     echo "Commands:"
     echo "  uninstall          Remove bloatware apps (default)"
+    echo "    --all-users      Include all existing Android users and profiles"
     echo "  install            Reinstall previously removed apps"
     echo "  remove-permissions Remove privacy-invading permissions from system apps"
     echo ""
@@ -22,6 +23,14 @@ if [ $# -eq 0 ]; then
     MODE="uninstall"
 else
     MODE="$1"
+fi
+
+ALL_USERS=0
+if [[ $# -gt 1 ]]; then
+    if [[ "$MODE" != uninstall || $# -ne 2 || "$2" != --all-users ]]; then
+        usage
+    fi
+    ALL_USERS=1
 fi
 
 if ! command -v adb &> /dev/null; then
@@ -150,12 +159,13 @@ MOTOROLA_APPS=(
     "com.motorola.touchshare"
     "com.motorola.ccc.devicemanagement"
     "com.motorola.entitlement"
+    "com.motorola.android.launcher.overlay.applabeltwolines.india"
 )
 
 THIRD_PARTY_APPS=(
     "com.indus.appstore"
     "com.orange.update"
-    "com.ironsource.appcloud.oobe.hutchinson"
+    "com.ironsource.appcloud.oobe.hutchison"
     "com.motorola.att.phone.extensions"
     "com.glance.lockscreenM"
     "com.inmobi.weather"
@@ -168,6 +178,8 @@ THIRD_PARTY_APPS=(
     "com.facebook.system"
     "com.instagram.android"
     "com.amazon.appmanager"
+    "com.amazon.mShop.android.shopping"
+    "com.linkedin.android"
     "com.payjoy.access"
     "com.zte.iptvclient.android.idmnc"
     "com.taboola.mip"
@@ -178,6 +190,13 @@ THIRD_PARTY_APPS=(
     "com.vzw.apnlib"
     "com.vzw.apnservice"
     "com.solace.fifaheroes"
+    "com.instagram.android"
+    "com.fitbit.FitbitMobile"
+    "com.brave.browser"
+    "com.king.candycrushsaga"
+    "com.oupeng.sugarburst"
+    "com.amazon.mp3"
+    "com.adboe.scan.andrdoid"
 )
 
 GOOGLE_APPS=(
@@ -187,7 +206,6 @@ GOOGLE_APPS=(
     "com.google.android.apps.nbu.paisa.user"
     "com.google.android.apps.chromecast.app"
     "com.google.android.apps.subscriptions.red"
-    "com.fitbit.FitbitMobile"
     "com.google.android.apps.work.clouddpc"
     "com.google.mainline.telemetry"
     "com.google.mainline.adservices"
@@ -230,32 +248,109 @@ GOOGLE_APPS=(
     "com.google.android.federatedcompute"
 )
 
+list_packages() {
+    local result
+    if ! result=$(adb shell pm list packages "$@" 2>&1); then
+        printf '%s\n' "$result"
+        return 1
+    fi
+    result=${result//$'\r'/}
+    printf '%s\n' "$result"
+    # Some Android errors appear in the output with a successful exit status.
+    [[ -z "$result" ]] || ! grep -qvE '^package:[A-Za-z0-9_.]+$' <<< "$result"
+}
+
 uninstall_app() {
     local pkg="$1"
-    local result
+    local user="$2"
+    local result installed
 
-    result=$(adb shell pm uninstall --user 0 "$pkg" 2>&1)
-
-    if [[ "$result" == *"Success"* ]]; then
-        echo "  [UNINSTALLED] $pkg"
-        return
-    fi
-
-    if [[ "$result" == *"not installed for"* ]]; then
+    if ! grep -Fxq "package:$pkg" <<< "$INSTALLED_PACKAGES"; then
         echo "  [NOT INSTALLED] $pkg"
         return
     fi
 
-    # Android blocks shell from uninstalling some system apps for a single
-    # user. Disabling the package for user 0 stops it and hides it from the
-    # launcher, which is the same end state.
-    result=$(adb shell pm disable-user --user 0 "$pkg" 2>&1)
-
-    if [[ "$result" == *"new state: disabled"* ]]; then
-        echo "  [DISABLED]   $pkg"
-    else
-        echo "  [FAILED]     $pkg"
+    if ! result=$(adb shell pm uninstall --user "$user" "$pkg" 2>&1) ||
+        [[ "${result//$'\r'/}" != "Success" ]]; then
+        case "$result" in
+            *"package is non-disable"*|*"only root can delete system app"*)
+                echo "  [BLOCKED] $pkg: $result"
+                ;;
+            *)
+                echo "  [FAILED] $pkg: $result"
+                ;;
+        esac
+        return 1
     fi
+
+    if ! installed=$(list_packages --user "$user" "$pkg"); then
+        echo "  [FAILED] $pkg: Cannot verify the uninstall: $installed"
+        return 1
+    fi
+
+    if grep -Fxq "package:$pkg" <<< "$installed"; then
+        echo "  [FAILED] $pkg: Still installed for user $user."
+        return 1
+    fi
+
+    echo "  [UNINSTALLED] $pkg"
+}
+
+review_uninstall_failures() {
+    local entry user pkg installed disabled result answer
+    local status=0
+    local candidates=()
+
+    echo "Uninstall failures:"
+    for entry in "$@"; do
+        printf '  %s (user %s)\n' "${entry#*:}" "${entry%%:*}"
+    done
+
+    for entry in "$@"; do
+        user=${entry%%:*}
+        pkg=${entry#*:}
+        if ! installed=$(list_packages --user "$user" "$pkg"); then
+            echo "  [UNVERIFIED] $pkg (user $user): $installed"
+            status=1
+        elif ! grep -Fxq "package:$pkg" <<< "$installed"; then
+            echo "  [NOT INSTALLED] $pkg (user $user)"
+        elif ! disabled=$(list_packages -d --user "$user" "$pkg"); then
+            echo "  [UNVERIFIED] $pkg (user $user): $disabled"
+            status=1
+        elif grep -Fxq "package:$pkg" <<< "$disabled"; then
+            echo "  [ALREADY DISABLED] $pkg (user $user)"
+        else
+            candidates+=("$entry")
+        fi
+    done
+
+    if [[ ${#candidates[@]} -eq 0 ]]; then
+        return "$status"
+    fi
+    if [[ ! -t 0 ]] ||
+        ! read -r -p "Try to disable the apps that are still installed and enabled? [y/N] " answer ||
+        [[ "$answer" != [Yy] && "$answer" != [Yy][Ee][Ss] ]]; then
+        echo "No disable attempts made."
+        return 1
+    fi
+
+    for entry in "${candidates[@]}"; do
+        user=${entry%%:*}
+        pkg=${entry#*:}
+        if ! result=$(adb shell pm disable-user --user "$user" "$pkg" 2>&1); then
+            echo "  [DISABLE FAILED] $pkg (user $user): $result"
+            status=1
+        elif ! disabled=$(list_packages -d --user "$user" "$pkg"); then
+            echo "  [UNVERIFIED] $pkg (user $user): $disabled"
+            status=1
+        elif grep -Fxq "package:$pkg" <<< "$disabled"; then
+            echo "  [DISABLED] $pkg (user $user)"
+        else
+            echo "  [DISABLE FAILED] $pkg (user $user): $result"
+            status=1
+        fi
+    done
+    return "$status"
 }
 
 install_app() {
@@ -324,31 +419,63 @@ remove_app_permissions() {
     fi
 }
 
+STATUS=0
 case "$MODE" in
     uninstall)
-        echo "Starting bloatware removal..."
-        echo ""
-        echo "Removing Motorola bloatware..."
-        for app in "${MOTOROLA_APPS[@]}"; do
-            uninstall_app "$app"
+        TARGET_USERS=(0)
+        if [[ "$ALL_USERS" == 1 ]]; then
+            if ! users=$(adb shell pm list users 2>&1); then
+                echo "Error: Cannot list Android users: $users" >&2
+                exit 1
+            fi
+            TARGET_USERS=()
+            while IFS= read -r line; do
+                if [[ "$line" =~ ^[[:space:]]*UserInfo\{([0-9]+): ]]; then
+                    TARGET_USERS+=("${BASH_REMATCH[1]}")
+                fi
+            done <<< "$users"
+            if [[ ${#TARGET_USERS[@]} -eq 0 ]]; then
+                echo "Error: Cannot read Android user IDs: $users" >&2
+                exit 1
+            fi
+        fi
+        FAILED_UNINSTALLS=()
+
+        echo "Starting bloatware removal for Android user IDs: ${TARGET_USERS[*]}"
+        for user in "${TARGET_USERS[@]}"; do
+            if ! INSTALLED_PACKAGES=$(list_packages --user "$user"); then
+                echo "Error: Cannot list installed packages for user $user: $INSTALLED_PACKAGES" >&2
+                STATUS=1
+                continue
+            fi
+            echo ""
+            echo "Removing Motorola bloatware for user $user..."
+            for app in "${MOTOROLA_APPS[@]}"; do
+                uninstall_app "$app" "$user" || FAILED_UNINSTALLS+=("$user:$app")
+            done
+
+            echo ""
+            echo "Removing third-party bloatware for user $user..."
+            for app in "${THIRD_PARTY_APPS[@]}"; do
+                uninstall_app "$app" "$user" || FAILED_UNINSTALLS+=("$user:$app")
+            done
+
+            echo ""
+            echo "Removing Google bloatware for user $user..."
+            for app in "${GOOGLE_APPS[@]}"; do
+                uninstall_app "$app" "$user" || FAILED_UNINSTALLS+=("$user:$app")
+            done
         done
 
-        echo ""
-        echo "Removing third-party bloatware..."
-        for app in "${THIRD_PARTY_APPS[@]}"; do
-            uninstall_app "$app"
-        done
-
-        echo ""
-        echo "Removing Google bloatware..."
-        for app in "${GOOGLE_APPS[@]}"; do
-            uninstall_app "$app"
-        done
+        if [[ ${#FAILED_UNINSTALLS[@]} -gt 0 ]]; then
+            echo ""
+            review_uninstall_failures "${FAILED_UNINSTALLS[@]}" || STATUS=1
+        fi
 
         echo ""
         echo "=========================================="
-        echo "Done! Some apps may require reboot."
-        echo "To verify, run: adb shell pm list packages -d"
+        echo "Uninstall attempts complete."
+        echo "To list installed packages for a user: adb shell pm list packages --user <user-id>"
         echo "=========================================="
         ;;
 
@@ -438,3 +565,5 @@ echo "                    Alternatives: Brave / Cromite / Ironfox"
 echo "                    https://github.com/GrapheneOS/Vanadium"
 echo ""
 echo "=========================================="
+
+exit "$STATUS"
