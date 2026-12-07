@@ -18,7 +18,7 @@ You do not need root.
 | `./moto-debloat.sh uninstall` | Remove listed apps for Android user `0`. This is the default. |
 | `./moto-debloat.sh uninstall --all-users` | Remove listed apps for each existing user and profile, including work profiles. |
 | `./moto-debloat.sh install` | Restore listed apps that Android still has and re-enable listed disabled apps for user `0`. |
-| `./moto-debloat.sh remove-permissions` | Attempt to revoke or restrict permissions for selected apps. |
+| `./moto-debloat.sh remove-permissions` | Attempt to revoke or restrict permissions for selected apps in every existing Android user and profile. |
 
 ## Remove apps
 
@@ -67,17 +67,20 @@ Reinstalling an app does not restore deleted data.
 Before you run `remove-permissions`, review `PERMISSION_TARGET_APPS` and `PERMISSIONS_TO_REMOVE` in [the script](moto-debloat.sh).
 This command targets apps such as Gboard, Google Play services, and the Play Store.
 It revokes each granted runtime permission in your list and restricts the app ops in your list.
-It skips packages that are not installed for user `0`.
+It applies and verifies changes separately for each existing user and profile, including work profiles.
+It skips packages that are not installed for the selected user.
+If Android prevents the command from listing a user's installed packages, it reports the failure, continues with the other users, and returns `1`.
+If the permission state cannot be verified before changes, the command reports a failure and leaves the package unchanged.
+This includes packages with a shared user ID.
 The command reports each result:
 
 - `[REVOKED]`: The runtime permission was granted and is now removed.
-- `[NOT INSTALLED]`: The package is not installed for user `0`.
+- `[NOT INSTALLED]`: The package is not installed for the selected user.
 - `[BLOCKED]`: Android marks the permission as system fixed. ADB cannot remove it.
 - `[NOT GRANTED]`: The app does not have the runtime permission.
 - `[NOT REVOCABLE]`: The entry is not a runtime permission, or the platform does not let ADB change it.
 - `[RESTRICTED]`: The app op is now `ignore` or `deny`.
-- `[NO EFFECT]`: The app does not use the app op, so the change has no effect.
-- `[FAILED]`: The change did not take effect.
+- `[FAILED]`: The operation failed, or the command could not verify the permission or app op state.
 
 Some app features can stop working, and Android can restore permissions after an update or setup.
 

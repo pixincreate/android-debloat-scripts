@@ -13,7 +13,7 @@ usage() {
     echo "  uninstall          Remove bloatware apps (default)"
     echo "    --all-users      Include all existing Android users and profiles"
     echo "  install            Reinstall previously removed apps"
-    echo "  remove-permissions Revoke runtime permissions and restrict app ops"
+    echo "  remove-permissions Revoke runtime permissions and restrict app ops for all users"
     echo ""
     exit 1
 }
@@ -188,7 +188,7 @@ THIRD_PARTY_APPS=(
     "com.king.candycrushsaga"
     "com.oupeng.sugarburst"
     "com.amazon.mp3"
-    "com.adboe.scan.andrdoid"
+    "com.adobe.scan.android"
 )
 
 GOOGLE_APPS=(
@@ -372,7 +372,7 @@ review_uninstall_failures() {
         if ! result=$(adb shell pm disable-user --user "$user" "$pkg" 2>&1); then
             echo "  [DISABLE FAILED] $pkg (user $user): $result"
             status=1
-        elif ! disabled=$(list_packages -d --user "$user" "$pkg"); then
+        elif ! disabled=$(list_packages -d --user "$user"); then
             echo "  [UNVERIFIED] $pkg (user $user): $disabled"
             status=1
         elif grep -Fxq "package:$pkg" <<< "$disabled"; then
@@ -416,22 +416,61 @@ install_app() {
     fi
 }
 
-# Print granted runtime permissions from `dumpsys package` output on stdin.
-# Each line contains the permission and either "revocable" or "system-fixed".
-granted_runtime_permissions() {
-    awk '
-        /^      runtime permissions:/ { in_section = 1; next }
-        in_section && /^    [^ ]/ { in_section = 0 }
-        in_section && /granted=true/ {
-            permission = $1
-            sub(/:$/, "", permission)
-            if ($0 ~ /SYSTEM_FIXED/) {
-                print permission " system-fixed"
-            } else {
-                print permission " revocable"
+# Read granted runtime permissions for the installed package in the selected user.
+# An empty runtime section is valid. A missing section is not.
+read_granted_runtime_permissions() {
+    local pkg="$1"
+    local user="$2"
+    local dump
+
+    if ! dump=$(adb shell dumpsys package "$pkg" 2>&1); then
+        printf '%s\n' "$dump"
+        return 1
+    fi
+
+    awk -v pkg="$pkg" -v user_id="$user" '
+        /^Error:|^Exception|^Unable to find package:|DUMP TIMEOUT/ { bad = 1 }
+        /^[^[:space:]]/ {
+            packages = ($0 == "Packages:")
+            target = user = runtime = 0
+        }
+        packages && /^  [^ ]/ {
+            target = (index($0, "  Package [" pkg "] (") == 1)
+            user = runtime = 0
+        }
+        target && /^    sharedUser=/ { shared_uid = 1 }
+        target && /^    [^ ]/ {
+            runtime = 0
+            if (/^    User [0-9]+:/) {
+                user = (index($0, "    User " user_id ":") == 1 &&
+                        /[[:space:]]installed=true([[:space:]]|$)/)
             }
         }
-    ' | sort -u
+        user && /^      [^ ]/ {
+            runtime = ($0 == "      runtime permissions:")
+            if (runtime) sections++
+            next
+        }
+        runtime && NF {
+            if ($0 !~ /^        [A-Za-z0-9_.]+: granted=(true|false)(, flags=\[.*\])?$/) {
+                bad = 1
+            } else if ($2 ~ /^granted=true,?$/) {
+                sub(/:$/, "", $1)
+                grants = grants $1 ($0 ~ /SYSTEM_FIXED/ ? " system-fixed" : " revocable") "\n"
+            }
+        }
+        END {
+            if (shared_uid) {
+                print "The package uses a shared UID."
+                exit 1
+            }
+            if (bad || sections != 1) {
+                print "The package dump has no valid runtime permission section for user " user_id "."
+                exit 1
+            }
+            printf "%s", grants
+        }
+    ' <<< "${dump//$'\r'/}"
 }
 
 # Return the app op for a permission name that ADB can restrict as an app op.
@@ -475,83 +514,50 @@ app_op_is_restricted() {
 
 remove_app_permissions() {
     local pkg="$1"
-    local dump
+    local user="$2"
     local before
     local after
+    local result
     local appops
-    local before_perms=""
-    local after_perms=""
     local perm
     local op
     local state
-    local cmd=""
-    local -a perms=()
+    local -a pending=()
     local revoked=0
     local blocked=0
     local not_granted=0
     local not_revocable=0
     local restricted=0
-    local unchanged=0
     local failed=0
 
-    if ! dump=$(adb shell dumpsys package "$pkg" 2>&1); then
-        echo "  [FAILED]   Cannot read the permission state."
+    if ! before=$(read_granted_runtime_permissions "$pkg" "$user"); then
+        echo "  [FAILED]   Cannot read the permission state: $before"
         PERMISSION_FAILURES=$((PERMISSION_FAILURES + 1))
         return 1
-    fi
-
-    before=$(granted_runtime_permissions <<< "$dump")
-    if [[ -n "$before" ]]; then
-        before_perms=$'\n'$(awk '{print $1}' <<< "$before")$'\n'
     fi
 
     while IFS= read -r perm; do
-        perms+=("$perm")
-    done < <(printf '%s\n' "${PERMISSIONS_TO_REMOVE[@]}" | awk '!seen[$0]++')
-
-    for perm in "${perms[@]}"; do
         if op=$(app_op_for_permission "$perm"); then
-            cmd+="cmd appops set --user 0 $pkg $op ignore >/dev/null 2>&1; "
-            continue
-        fi
-
-        [[ "$before_perms" == *$'\n'"$perm"$'\n'* ]] || continue
-
-        state=$(awk -v p="$perm" '$1 == p { print $2; exit }' <<< "$before")
-        if [[ "$state" != "system-fixed" ]]; then
-            cmd+="pm revoke --user 0 $pkg $perm >/dev/null 2>&1; "
-        fi
-    done
-
-    if [[ -n "$cmd" ]]; then
-        adb shell "$cmd" >/dev/null 2>&1 || true
-    fi
-
-    if ! dump=$(adb shell dumpsys package "$pkg" 2>&1); then
-        echo "  [FAILED]   Cannot verify the permission state."
-        PERMISSION_FAILURES=$((PERMISSION_FAILURES + 1))
-        return 1
-    fi
-
-    after=$(granted_runtime_permissions <<< "$dump")
-    if [[ -n "$after" ]]; then
-        after_perms=$'\n'$(awk '{print $1}' <<< "$after")$'\n'
-    fi
-    appops=$(adb shell cmd appops get "$pkg" 2>/dev/null || true)
-
-    for perm in "${perms[@]}"; do
-        if op=$(app_op_for_permission "$perm"); then
-            if app_op_is_restricted "$appops" "$op"; then
+            if ! result=$(adb shell cmd appops set --user "$user" "$pkg" "$op" ignore 2>&1) ||
+                [[ -n "${result//$'\r'/}" ]]; then
+                echo "  [FAILED]   $perm ($op): Cannot set the app op. $result"
+                failed=$((failed + 1))
+            elif ! appops=$(adb shell cmd appops get --user "$user" "$pkg" "$op" 2>&1) ||
+                [[ "$appops" == *"Error:"* || "$appops" == *"Exception"* ]]; then
+                echo "  [FAILED]   $perm ($op): Cannot read the app op. $appops"
+                failed=$((failed + 1))
+            elif app_op_is_restricted "${appops//$'\r'/}" "$op"; then
                 echo "  [RESTRICTED] $perm ($op)"
                 restricted=$((restricted + 1))
             else
-                echo "  [NO EFFECT] $perm ($op)"
-                unchanged=$((unchanged + 1))
+                echo "  [FAILED]   $perm ($op): The app op is not verified as restricted."
+                failed=$((failed + 1))
             fi
             continue
         fi
 
-        if [[ "$before_perms" != *$'\n'"$perm"$'\n'* ]]; then
+        state=$(awk -v p="$perm" '$1 == p { print $2; exit }' <<< "$before")
+        if [[ -z "$state" ]]; then
             if [[ -z "$DANGEROUS_PERMISSIONS" ]] || grep -Fxq "$perm" <<< "$DANGEROUS_PERMISSIONS"; then
                 echo "  [NOT GRANTED] $perm"
                 not_granted=$((not_granted + 1))
@@ -559,28 +565,39 @@ remove_app_permissions() {
                 echo "  [NOT REVOCABLE] $perm"
                 not_revocable=$((not_revocable + 1))
             fi
-            continue
-        fi
-
-        state=$(awk -v p="$perm" '$1 == p { print $2; exit }' <<< "$before")
-
-        if [[ "$state" == "system-fixed" ]]; then
+        elif [[ "$state" == "system-fixed" ]]; then
             echo "  [BLOCKED]  $perm (system fixed)"
             blocked=$((blocked + 1))
-        elif [[ "$after_perms" == *$'\n'"$perm"$'\n'* ]]; then
-            echo "  [FAILED]   $perm"
+        elif ! result=$(adb shell pm revoke --user "$user" "$pkg" "$perm" 2>&1) ||
+            [[ -n "${result//$'\r'/}" ]]; then
+            echo "  [FAILED]   $perm: Cannot revoke the permission. $result"
             failed=$((failed + 1))
         else
-            echo "  [REVOKED]  $perm"
-            revoked=$((revoked + 1))
+            pending+=("$perm")
         fi
-    done
+    done < <(printf '%s\n' "${PERMISSIONS_TO_REMOVE[@]}" | awk '!seen[$0]++')
+
+    if [[ ${#pending[@]} -gt 0 ]]; then
+        if ! after=$(read_granted_runtime_permissions "$pkg" "$user"); then
+            echo "  [FAILED]   Cannot verify the permission state: $after"
+            failed=$((failed + ${#pending[@]}))
+        else
+            for perm in "${pending[@]}"; do
+                if awk -v p="$perm" '$1 == p { found = 1 } END { exit !found }' <<< "$after"; then
+                    echo "  [FAILED]   $perm: The permission is still granted."
+                    failed=$((failed + 1))
+                else
+                    echo "  [REVOKED]  $perm"
+                    revoked=$((revoked + 1))
+                fi
+            done
+        fi
+    fi
 
     PERMISSIONS_REVOKED=$((PERMISSIONS_REVOKED + revoked))
     PERMISSIONS_BLOCKED=$((PERMISSIONS_BLOCKED + blocked))
     PERMISSIONS_SKIPPED=$((PERMISSIONS_SKIPPED + not_granted + not_revocable))
     APP_OPS_RESTRICTED=$((APP_OPS_RESTRICTED + restricted))
-    APP_OPS_UNCHANGED=$((APP_OPS_UNCHANGED + unchanged))
     PERMISSION_FAILURES=$((PERMISSION_FAILURES + failed))
 
     [[ "$failed" -eq 0 ]]
@@ -590,30 +607,30 @@ PERMISSIONS_REVOKED=0
 PERMISSIONS_BLOCKED=0
 PERMISSIONS_SKIPPED=0
 APP_OPS_RESTRICTED=0
-APP_OPS_UNCHANGED=0
 PERMISSION_FAILURES=0
 DANGEROUS_PERMISSIONS=""
 
 STATUS=0
+TARGET_USERS=(0)
+if [[ "$ALL_USERS" == 1 || "$MODE" == remove-permissions ]]; then
+    if ! users=$(adb shell pm list users 2>&1); then
+        echo "Error: Cannot list Android users: $users" >&2
+        exit 1
+    fi
+    TARGET_USERS=()
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^[[:space:]]*UserInfo\{([0-9]+): ]]; then
+            TARGET_USERS+=("${BASH_REMATCH[1]}")
+        fi
+    done <<< "$users"
+    if [[ ${#TARGET_USERS[@]} -eq 0 ]]; then
+        echo "Error: Cannot read Android user IDs: $users" >&2
+        exit 1
+    fi
+fi
+
 case "$MODE" in
     uninstall)
-        TARGET_USERS=(0)
-        if [[ "$ALL_USERS" == 1 ]]; then
-            if ! users=$(adb shell pm list users 2>&1); then
-                echo "Error: Cannot list Android users: $users" >&2
-                exit 1
-            fi
-            TARGET_USERS=()
-            while IFS= read -r line; do
-                if [[ "$line" =~ ^[[:space:]]*UserInfo\{([0-9]+): ]]; then
-                    TARGET_USERS+=("${BASH_REMATCH[1]}")
-                fi
-            done <<< "$users"
-            if [[ ${#TARGET_USERS[@]} -eq 0 ]]; then
-                echo "Error: Cannot read Android user IDs: $users" >&2
-                exit 1
-            fi
-        fi
         FAILED_UNINSTALLS=()
 
         echo "Starting bloatware removal for Android user IDs: ${TARGET_USERS[*]}"
@@ -682,15 +699,10 @@ case "$MODE" in
         ;;
 
     remove-permissions)
-        echo "Starting permission removal from privacy-invasive apps..."
+        echo "Starting permission removal for Android user IDs: ${TARGET_USERS[*]}"
         echo ""
         echo "Note: Install-time and system-fixed permissions cannot be removed without root."
         echo ""
-
-        if ! INSTALLED_PACKAGES=$(list_packages --user 0); then
-            echo "Error: Cannot list installed packages: $INSTALLED_PACKAGES" >&2
-            exit 1
-        fi
 
         DANGEROUS_PERMISSIONS=$(adb shell pm list permissions -g -d 2>/dev/null | tr -d '\r' | sed -n 's/^  permission://p')
         if [[ -z "$DANGEROUS_PERMISSIONS" ]]; then
@@ -698,15 +710,25 @@ case "$MODE" in
             echo ""
         fi
 
-        for app in "${PERMISSION_TARGET_APPS[@]}"; do
-            if ! grep -Fxq "package:$app" <<< "$INSTALLED_PACKAGES"; then
-                echo "  [NOT INSTALLED] $app"
+        for user in "${TARGET_USERS[@]}"; do
+            echo "Checking permissions for user $user..."
+            if ! INSTALLED_PACKAGES=$(list_packages --user "$user"); then
+                echo "Error: Cannot list installed packages for user $user: $INSTALLED_PACKAGES" >&2
+                PERMISSION_FAILURES=$((PERMISSION_FAILURES + 1))
+                STATUS=1
                 continue
             fi
 
-            echo "Processing: $app"
-            remove_app_permissions "$app" || STATUS=1
-            echo ""
+            for app in "${PERMISSION_TARGET_APPS[@]}"; do
+                if ! grep -Fxq "package:$app" <<< "$INSTALLED_PACKAGES"; then
+                    echo "  [NOT INSTALLED] $app"
+                    continue
+                fi
+
+                echo "Processing: $app"
+                remove_app_permissions "$app" "$user" || STATUS=1
+                echo ""
+            done
         done
 
         echo "=========================================="
@@ -716,7 +738,6 @@ case "$MODE" in
         echo "  System-fixed permissions blocked:    $PERMISSIONS_BLOCKED"
         echo "  Permissions not granted or revocable: $PERMISSIONS_SKIPPED"
         echo "  App ops restricted:                  $APP_OPS_RESTRICTED"
-        echo "  App ops with no effect:              $APP_OPS_UNCHANGED"
         echo "  Failures:                            $PERMISSION_FAILURES"
         echo "=========================================="
         ;;
