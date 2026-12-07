@@ -35,6 +35,11 @@ Enter `y` to try, or press Enter to skip.
 Without an interactive terminal, the script skips this step.
 The command returns `1` if an app remains neither removed nor disabled, or if the script cannot verify the result for a selected user.
 
+Android 17 rejects `pm uninstall --user` for system apps when the caller is not root.
+The script detects that rejection and sends the same per-user removal request directly to the package service.
+It checks the result before it reports success.
+If the package service does not accept the request, the app stays installed and the disable option above applies.
+
 Android can block both removal and disabling for some system packages.
 The uninstall list does not include the Play Store, Google Play services, or Remote Key Provisioning (`com.google.android.rkpdapp`).
 
@@ -61,7 +66,19 @@ Reinstalling an app does not restore deleted data.
 
 Before you run `remove-permissions`, review `PERMISSION_TARGET_APPS` and `PERMISSIONS_TO_REMOVE` in [the script](moto-debloat.sh).
 This command targets apps such as Gboard, Google Play services, and the Play Store.
-It attempts to restrict access to location, camera, microphone, contacts, and other data.
+It revokes each granted runtime permission in your list and restricts the app ops in your list.
+It skips packages that are not installed for user `0`.
+The command reports each result:
+
+- `[REVOKED]`: The runtime permission was granted and is now removed.
+- `[NOT INSTALLED]`: The package is not installed for user `0`.
+- `[BLOCKED]`: Android marks the permission as system fixed. ADB cannot remove it.
+- `[NOT GRANTED]`: The app does not have the runtime permission.
+- `[NOT REVOCABLE]`: The entry is not a runtime permission, or the platform does not let ADB change it.
+- `[RESTRICTED]`: The app op is now `ignore` or `deny`.
+- `[NO EFFECT]`: The app does not use the app op, so the change has no effect.
+- `[FAILED]`: The change did not take effect.
+
 Some app features can stop working, and Android can restore permissions after an update or setup.
 
 ## License

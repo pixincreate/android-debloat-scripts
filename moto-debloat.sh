@@ -13,7 +13,7 @@ usage() {
     echo "  uninstall          Remove bloatware apps (default)"
     echo "    --all-users      Include all existing Android users and profiles"
     echo "  install            Reinstall previously removed apps"
-    echo "  remove-permissions Remove privacy-invading permissions from system apps"
+    echo "  remove-permissions Revoke runtime permissions and restrict app ops"
     echo ""
     exit 1
 }
@@ -61,28 +61,19 @@ PERMISSION_TARGET_APPS=(
     "com.google.android.inputmethod.latin"
     "com.google.android.tts"
     "com.google.android.apps.maps"
-    "com.motorols.securityhub"
+    "com.motorola.securityhub"
     "com.motorola.launcher3"
 )
 
 PERMISSIONS_TO_REMOVE=(
     "android.permission.ACCESS_COARSE_LOCATION"
     "android.permission.ACCESS_FINE_LOCATION"
-    "android.permission.ACCESS_WIFI_STATE"
     "android.permission.ACCESS_BACKGROUND_LOCATION"
-    "android.permission.ACCESS_FINE_LOCATION"
-    "android.permission.ACCESS_BACKGROUND_LOCATION"
-    "android.permission.FINE_LOCATION_SOURCE"
-    "android.permission.ACTIVITY_RECOGNITION_SOURCE"
-    "android.permission.READ_WRITE_HEALTH_DATA"
-    "android.permission.USE_FULL_SCREEN_INTENT"
-    "android.permission.READ_HEART_RATE"
     "android.permission.CAMERA"
     "android.permission.RECORD_AUDIO"
     "android.permission.READ_SMS"
     "android.permission.RECEIVE_SMS"
     "android.permission.RECEIVE_MMS"
-    "android.permission.READ_ICCC_SMS"
     "android.permission.SEND_SMS"
     "android.permission.READ_PHONE_STATE"
     "android.permission.READ_PHONE_NUMBERS"
@@ -95,6 +86,7 @@ PERMISSIONS_TO_REMOVE=(
     "android.permission.GET_ACCOUNTS"
     "android.permission.ACTIVITY_RECOGNITION"
     "android.permission.READ_CLIPBOARD"
+    "android.permission.USE_FULL_SCREEN_INTENT"
     "android.permission.GET_USAGE_STATS"
     "android.permission.CHANGE_WIFI_STATE"
     "android.permission.WRITE_SETTINGS"
@@ -158,6 +150,7 @@ MOTOROLA_APPS=(
     "com.motorola.revoker.services"
     "com.motorola.touchshare"
     "com.motorola.ccc.devicemanagement"
+    "com.motorola.ccc.notification"
     "com.motorola.entitlement"
     "com.motorola.android.launcher.overlay.applabeltwolines.india"
 )
@@ -190,7 +183,6 @@ THIRD_PARTY_APPS=(
     "com.vzw.apnlib"
     "com.vzw.apnservice"
     "com.solace.fifaheroes"
-    "com.instagram.android"
     "com.fitbit.FitbitMobile"
     "com.brave.browser"
     "com.king.candycrushsaga"
@@ -260,6 +252,36 @@ list_packages() {
     [[ -z "$result" ]] || ! grep -qvE '^package:[A-Za-z0-9_.]+$' <<< "$result"
 }
 
+# Android 17 blocks `pm uninstall --user` for system apps when the caller is
+# not root. Motorola also rejects some packages with "package is non-disable".
+# Both checks run in the `pm` shell command, so call the package service
+# directly instead. Transaction 51 is IPackageManager.deletePackageAsUser on
+# Android 17. Flag 4 is PackageManager.DELETE_SYSTEM_APP.
+BINDER_UNINSTALL_SUPPORTED=
+
+binder_uninstall_supported() {
+    local probe
+
+    if [[ -z "$BINDER_UNINSTALL_SUPPORTED" ]]; then
+        if probe=$(adb shell service call package 5 s16 com.android.shell i64 0 i32 0 2>&1) &&
+            [[ "$probe" == *000007d0* ]]; then
+            BINDER_UNINSTALL_SUPPORTED=1
+        else
+            BINDER_UNINSTALL_SUPPORTED=0
+        fi
+    fi
+    [[ "$BINDER_UNINSTALL_SUPPORTED" == 1 ]]
+}
+
+binder_uninstall() {
+    local pkg="$1"
+    local user="$2"
+
+    # deletePackageAsUser arguments: package name, version code, observer,
+    # user ID, flags. A version code of -1 selects the highest version.
+    adb shell service call package 51 s16 "$pkg" i32 -1 null i32 "$user" i32 4 2>&1
+}
+
 uninstall_app() {
     local pkg="$1"
     local user="$2"
@@ -273,17 +295,27 @@ uninstall_app() {
     if ! result=$(adb shell pm uninstall --user "$user" "$pkg" 2>&1) ||
         [[ "${result//$'\r'/}" != "Success" ]]; then
         case "$result" in
-            *"package is non-disable"*|*"only root can delete system app"*)
-                echo "  [BLOCKED] $pkg: $result"
+            *"package is non-disable"*|*"only root can delete system app"*|*"Invalid argument"*)
+                if ! binder_uninstall_supported; then
+                    echo "  [BLOCKED] $pkg: ${result//$'\r'/}"
+                    return 1
+                fi
+                result=$(binder_uninstall "$pkg" "$user")
+                if [[ "$result" != *"Result: Parcel"* ]]; then
+                    echo "  [FAILED] $pkg: ${result//$'\r'/}"
+                    return 1
+                fi
                 ;;
             *)
-                echo "  [FAILED] $pkg: $result"
+                echo "  [FAILED] $pkg: ${result//$'\r'/}"
+                return 1
                 ;;
         esac
-        return 1
     fi
 
-    if ! installed=$(list_packages --user "$user" "$pkg"); then
+    # Some Motorola packages make `pm list packages <filter>` throw. List all
+    # packages and filter locally instead.
+    if ! installed=$(list_packages --user "$user"); then
         echo "  [FAILED] $pkg: Cannot verify the uninstall: $installed"
         return 1
     fi
@@ -309,12 +341,12 @@ review_uninstall_failures() {
     for entry in "$@"; do
         user=${entry%%:*}
         pkg=${entry#*:}
-        if ! installed=$(list_packages --user "$user" "$pkg"); then
+        if ! installed=$(list_packages --user "$user"); then
             echo "  [UNVERIFIED] $pkg (user $user): $installed"
             status=1
         elif ! grep -Fxq "package:$pkg" <<< "$installed"; then
             echo "  [NOT INSTALLED] $pkg (user $user)"
-        elif ! disabled=$(list_packages -d --user "$user" "$pkg"); then
+        elif ! disabled=$(list_packages -d --user "$user"); then
             echo "  [UNVERIFIED] $pkg (user $user): $disabled"
             status=1
         elif grep -Fxq "package:$pkg" <<< "$disabled"; then
@@ -384,40 +416,183 @@ install_app() {
     fi
 }
 
+# Print granted runtime permissions from `dumpsys package` output on stdin.
+# Each line contains the permission and either "revocable" or "system-fixed".
+granted_runtime_permissions() {
+    awk '
+        /^      runtime permissions:/ { in_section = 1; next }
+        in_section && /^    [^ ]/ { in_section = 0 }
+        in_section && /granted=true/ {
+            permission = $1
+            sub(/:$/, "", permission)
+            if ($0 ~ /SYSTEM_FIXED/) {
+                print permission " system-fixed"
+            } else {
+                print permission " revocable"
+            }
+        }
+    ' | sort -u
+}
+
+# Return the app op for a permission name that ADB can restrict as an app op.
+app_op_for_permission() {
+    case "$1" in
+        android.permission.READ_CLIPBOARD) echo "READ_CLIPBOARD" ;;
+        android.permission.USE_FULL_SCREEN_INTENT) echo "USE_FULL_SCREEN_INTENT" ;;
+        android.permission.GET_USAGE_STATS) echo "GET_USAGE_STATS" ;;
+        android.permission.CHANGE_WIFI_STATE) echo "CHANGE_WIFI_STATE" ;;
+        android.permission.WRITE_SETTINGS) echo "WRITE_SETTINGS" ;;
+        android.permission.ACCESS_RESTRICTED_SETTINGS) echo "ACCESS_RESTRICTED_SETTINGS" ;;
+        *) return 1 ;;
+    esac
+}
+
+# Return success when every recorded mode for the app op is ignore or deny.
+app_op_is_restricted() {
+    local appops="$1"
+    local op="$2"
+    local line
+    local mode
+    local found=1
+
+    while IFS= read -r line; do
+        line=${line#Uid mode: }
+        line=${line#Package mode: }
+
+        if [[ "$line" == "$op: "* ]]; then
+            mode=${line#"$op: "}
+            mode=${mode%%;*}
+            case "$mode" in
+                ignore|deny) ;;
+                *) return 1 ;;
+            esac
+            found=0
+        fi
+    done <<< "$appops"
+
+    [[ "$found" == 0 ]]
+}
+
 remove_app_permissions() {
     local pkg="$1"
-    local perm="$2"
-    local result=""
+    local dump
+    local before
+    local after
+    local appops
+    local before_perms=""
+    local after_perms=""
+    local perm
+    local op
+    local state
+    local cmd=""
+    local -a perms=()
+    local revoked=0
+    local blocked=0
+    local not_granted=0
+    local not_revocable=0
+    local restricted=0
+    local unchanged=0
+    local failed=0
 
-    case "$perm" in
-        android.permission.GET_USAGE_STATS)
-            result=$(adb shell cmd appops set "$pkg" GET_USAGE_STATS ignore 2>&1)
-            ;;
-        android.permission.ACCESS_BACKGROUND_LOCATION)
-            result=$(adb shell cmd appops set "$pkg" ACCESS_BACKGROUND_LOCATION ignore 2>&1)
-            ;;
-        android.permission.CHANGE_WIFI_STATE)
-            result=$(adb shell cmd appops set "$pkg" CHANGE_WIFI_STATE ignore 2>&1)
-            ;;
-        android.permission.WRITE_SETTINGS)
-            result=$(adb shell cmd appops set "$pkg" WRITE_SETTINGS ignore 2>&1)
-            ;;
-        android.permission.ACCESS_RESTRICTED_SETTINGS)
-            result=$(adb shell cmd appops set "$pkg" ACCESS_RESTRICTED_SETTINGS ignore 2>&1)
-;;
-        *)
-            result=$(adb shell pm revoke "$pkg" "$perm" 2>&1)
-            ;;
-    esac
-
-    if [[ "$result" == *"No such permission"* ]]; then
-        echo "  [NOT FOUND] $perm for $pkg"
-    elif [[ "$result" == *"Exception"* ]] || [[ "$result" == *"error"* ]]; then
-        echo "  [FAILED]   $perm for $pkg"
-    else
-        echo "  [REVOKED]  $perm from $pkg"
+    if ! dump=$(adb shell dumpsys package "$pkg" 2>&1); then
+        echo "  [FAILED]   Cannot read the permission state."
+        PERMISSION_FAILURES=$((PERMISSION_FAILURES + 1))
+        return 1
     fi
+
+    before=$(granted_runtime_permissions <<< "$dump")
+    if [[ -n "$before" ]]; then
+        before_perms=$'\n'$(awk '{print $1}' <<< "$before")$'\n'
+    fi
+
+    while IFS= read -r perm; do
+        perms+=("$perm")
+    done < <(printf '%s\n' "${PERMISSIONS_TO_REMOVE[@]}" | awk '!seen[$0]++')
+
+    for perm in "${perms[@]}"; do
+        if op=$(app_op_for_permission "$perm"); then
+            cmd+="cmd appops set --user 0 $pkg $op ignore >/dev/null 2>&1; "
+            continue
+        fi
+
+        [[ "$before_perms" == *$'\n'"$perm"$'\n'* ]] || continue
+
+        state=$(awk -v p="$perm" '$1 == p { print $2; exit }' <<< "$before")
+        if [[ "$state" != "system-fixed" ]]; then
+            cmd+="pm revoke --user 0 $pkg $perm >/dev/null 2>&1; "
+        fi
+    done
+
+    if [[ -n "$cmd" ]]; then
+        adb shell "$cmd" >/dev/null 2>&1 || true
+    fi
+
+    if ! dump=$(adb shell dumpsys package "$pkg" 2>&1); then
+        echo "  [FAILED]   Cannot verify the permission state."
+        PERMISSION_FAILURES=$((PERMISSION_FAILURES + 1))
+        return 1
+    fi
+
+    after=$(granted_runtime_permissions <<< "$dump")
+    if [[ -n "$after" ]]; then
+        after_perms=$'\n'$(awk '{print $1}' <<< "$after")$'\n'
+    fi
+    appops=$(adb shell cmd appops get "$pkg" 2>/dev/null || true)
+
+    for perm in "${perms[@]}"; do
+        if op=$(app_op_for_permission "$perm"); then
+            if app_op_is_restricted "$appops" "$op"; then
+                echo "  [RESTRICTED] $perm ($op)"
+                restricted=$((restricted + 1))
+            else
+                echo "  [NO EFFECT] $perm ($op)"
+                unchanged=$((unchanged + 1))
+            fi
+            continue
+        fi
+
+        if [[ "$before_perms" != *$'\n'"$perm"$'\n'* ]]; then
+            if [[ -z "$DANGEROUS_PERMISSIONS" ]] || grep -Fxq "$perm" <<< "$DANGEROUS_PERMISSIONS"; then
+                echo "  [NOT GRANTED] $perm"
+                not_granted=$((not_granted + 1))
+            else
+                echo "  [NOT REVOCABLE] $perm"
+                not_revocable=$((not_revocable + 1))
+            fi
+            continue
+        fi
+
+        state=$(awk -v p="$perm" '$1 == p { print $2; exit }' <<< "$before")
+
+        if [[ "$state" == "system-fixed" ]]; then
+            echo "  [BLOCKED]  $perm (system fixed)"
+            blocked=$((blocked + 1))
+        elif [[ "$after_perms" == *$'\n'"$perm"$'\n'* ]]; then
+            echo "  [FAILED]   $perm"
+            failed=$((failed + 1))
+        else
+            echo "  [REVOKED]  $perm"
+            revoked=$((revoked + 1))
+        fi
+    done
+
+    PERMISSIONS_REVOKED=$((PERMISSIONS_REVOKED + revoked))
+    PERMISSIONS_BLOCKED=$((PERMISSIONS_BLOCKED + blocked))
+    PERMISSIONS_SKIPPED=$((PERMISSIONS_SKIPPED + not_granted + not_revocable))
+    APP_OPS_RESTRICTED=$((APP_OPS_RESTRICTED + restricted))
+    APP_OPS_UNCHANGED=$((APP_OPS_UNCHANGED + unchanged))
+    PERMISSION_FAILURES=$((PERMISSION_FAILURES + failed))
+
+    [[ "$failed" -eq 0 ]]
 }
+
+PERMISSIONS_REVOKED=0
+PERMISSIONS_BLOCKED=0
+PERMISSIONS_SKIPPED=0
+APP_OPS_RESTRICTED=0
+APP_OPS_UNCHANGED=0
+PERMISSION_FAILURES=0
+DANGEROUS_PERMISSIONS=""
 
 STATUS=0
 case "$MODE" in
@@ -509,19 +684,40 @@ case "$MODE" in
     remove-permissions)
         echo "Starting permission removal from privacy-invasive apps..."
         echo ""
-        echo "Note: Some permissions may auto-regrant on system updates or setup."
+        echo "Note: Install-time and system-fixed permissions cannot be removed without root."
         echo ""
 
+        if ! INSTALLED_PACKAGES=$(list_packages --user 0); then
+            echo "Error: Cannot list installed packages: $INSTALLED_PACKAGES" >&2
+            exit 1
+        fi
+
+        DANGEROUS_PERMISSIONS=$(adb shell pm list permissions -g -d 2>/dev/null | tr -d '\r' | sed -n 's/^  permission://p')
+        if [[ -z "$DANGEROUS_PERMISSIONS" ]]; then
+            echo "Warning: Cannot list runtime permissions. Some entries may be mislabeled."
+            echo ""
+        fi
+
         for app in "${PERMISSION_TARGET_APPS[@]}"; do
+            if ! grep -Fxq "package:$app" <<< "$INSTALLED_PACKAGES"; then
+                echo "  [NOT INSTALLED] $app"
+                continue
+            fi
+
             echo "Processing: $app"
-            for perm in "${PERMISSIONS_TO_REMOVE[@]}"; do
-                remove_app_permissions "$app" "$perm"
-            done
+            remove_app_permissions "$app" || STATUS=1
             echo ""
         done
 
         echo "=========================================="
-        echo "Done! Reboot recommended."
+        echo "Permission removal summary"
+        echo "=========================================="
+        echo "  Runtime permissions revoked:         $PERMISSIONS_REVOKED"
+        echo "  System-fixed permissions blocked:    $PERMISSIONS_BLOCKED"
+        echo "  Permissions not granted or revocable: $PERMISSIONS_SKIPPED"
+        echo "  App ops restricted:                  $APP_OPS_RESTRICTED"
+        echo "  App ops with no effect:              $APP_OPS_UNCHANGED"
+        echo "  Failures:                            $PERMISSION_FAILURES"
         echo "=========================================="
         ;;
 
