@@ -151,8 +151,10 @@ MOTOROLA_APPS=(
     "com.motorola.touchshare"
     "com.motorola.ccc.devicemanagement"
     "com.motorola.ccc.notification"
-    "com.motorola.entitlement"
     "com.motorola.android.launcher.overlay.applabeltwolines.india"
+    "com.motorola.android.fmradio"
+    "com.motorola.fmplayer"
+    "com.motorola.securityhub"
 )
 
 THIRD_PARTY_APPS=(
